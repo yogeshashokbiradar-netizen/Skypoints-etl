@@ -30,7 +30,7 @@ CREATE STAGE IF NOT EXISTS SKYPOINTS.RAW.INBOUND;   -- s3://.../skypoints/{membe
 -- bad rows are caught by validation, not by COPY. Immutable, append-only.
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS SKYPOINTS.RAW.MEMBER_LANDING (
-    REC_TYPE         VARCHAR(1),        -- H / D
+    REC_TYPE         VARCHAR,           -- H / D (wrapped header lines land as other text)
     MEMBER_NAME      VARCHAR,
     MEMBER_ID        VARCHAR,
     ENROLLMENT_DATE  VARCHAR,
@@ -68,30 +68,49 @@ CREATE TABLE IF NOT EXISTS SKYPOINTS.CORE.DIM_COUNTRY (
     TABLE_NAME    VARCHAR(30)  NOT NULL
 );
 
+-- Seed (same rows as data/country_dim.csv). Re-runnable: only inserts aliases not yet present.
+INSERT INTO SKYPOINTS.CORE.DIM_COUNTRY (ALIAS, COUNTRY_CODE, COUNTRY_NAME, TABLE_NAME)
+SELECT v.ALIAS, v.COUNTRY_CODE, v.COUNTRY_NAME, v.TABLE_NAME
+FROM (VALUES
+    ('USA', 'US', 'United States', 'MEMBERS_US'),
+    ('US', 'US', 'United States', 'MEMBERS_US'),
+    ('IND', 'IN', 'India', 'MEMBERS_IN'),
+    ('IN', 'IN', 'India', 'MEMBERS_IN'),
+    ('PHIL', 'PH', 'Philippines', 'MEMBERS_PH'),
+    ('PH', 'PH', 'Philippines', 'MEMBERS_PH'),
+    ('PHL', 'PH', 'Philippines', 'MEMBERS_PH'),
+    ('CAN', 'CA', 'Canada', 'MEMBERS_CA'),
+    ('AU', 'AU', 'Australia', 'MEMBERS_AU'),
+    ('AUS', 'AU', 'Australia', 'MEMBERS_AU')
+) v (ALIAS, COUNTRY_CODE, COUNTRY_NAME, TABLE_NAME)
+WHERE NOT EXISTS (SELECT 1 FROM SKYPOINTS.CORE.DIM_COUNTRY d WHERE d.ALIAS = v.ALIAS);
+
 -- ----------------------------------------------------------------------------
 -- STG: typed, cleaned, derived columns. Truncate-and-load per batch (transient).
 -- ----------------------------------------------------------------------------
-CREATE TRANSIENT TABLE IF NOT EXISTS SKYPOINTS.STG.MEMBER_STG (
-    MEMBER_ID        VARCHAR(18)  NOT NULL,
-    MEMBER_NAME      VARCHAR(255),
+-- Staging must ACCEPT bad data so validation (05) can report it: no NOT NULL, no length limits.
+-- (CREATE OR REPLACE: it is a transient scratch table, truncated every batch anyway.)
+CREATE OR REPLACE TRANSIENT TABLE SKYPOINTS.STG.MEMBER_STG (
+    MEMBER_ID        VARCHAR,
+    MEMBER_NAME      VARCHAR,
     ENROLLMENT_DATE  DATE,
     LAST_FLIGHT_DATE DATE,
-    TIER_CODE        CHAR(5),
-    AGENT_NAME       VARCHAR(255),
-    STATE            VARCHAR(5),
-    COUNTRY_RAW      VARCHAR(5),
-    COUNTRY_CODE     VARCHAR(2),          -- canonical (via DIM_COUNTRY); NULL = unmapped
+    TIER_CODE        VARCHAR,
+    AGENT_NAME       VARCHAR,
+    STATE            VARCHAR,
+    COUNTRY_RAW      VARCHAR,
+    COUNTRY_CODE     VARCHAR,             -- canonical (via DIM_COUNTRY); NULL = unmapped
     POST_CODE        NUMBER(5,0),
     DOB              DATE,
-    IS_ACTIVE        CHAR(1),
+    IS_ACTIVE        VARCHAR,
     AGE              NUMBER(3,0),         -- derived
     STALE_MEMBER     BOOLEAN,             -- derived: days since flight > 90
-    DQ_STATUS        VARCHAR(10) NOT NULL DEFAULT 'PASS',   -- PASS | WARN | REJECT
+    DQ_STATUS        VARCHAR DEFAULT 'PASS',   -- PASS | WARN | REJECT
     SRC_FILE_NAME    VARCHAR,
     SRC_FILE_DATE    DATE,
     SRC_ROW_NUMBER   NUMBER,
     PROCESSED_DATE   DATE,                -- as-of date used for AGE / STALE
-    MEMBER_TYPE      CHAR(1)              -- I / C (NULL when the source has none)
+    MEMBER_TYPE      VARCHAR              -- I / C (NULL when the source has none)
 );
 
 -- ----------------------------------------------------------------------------
@@ -166,5 +185,14 @@ CREATE TABLE IF NOT EXISTS SKYPOINTS.CORE.REDEMPTION_FACT (
 )
 CLUSTER BY (TXN_DATE, MEMBER_ID);
 
-CREATE TRANSIENT TABLE IF NOT EXISTS SKYPOINTS.STG.REDEMPTION_STG LIKE SKYPOINTS.CORE.REDEMPTION_FACT;
-ALTER TABLE SKYPOINTS.STG.REDEMPTION_STG ADD COLUMN IF NOT EXISTS SRC_FILE_NAME VARCHAR;
+-- Not LIKE the fact table: LIKE would copy its NOT NULLs and one bad row would abort the load.
+CREATE OR REPLACE TRANSIENT TABLE SKYPOINTS.STG.REDEMPTION_STG (
+    TXN_ID         VARCHAR,
+    MEMBER_ID      VARCHAR,
+    TXN_DATE       DATE,
+    PARTNER        VARCHAR,
+    MILES_REDEEMED NUMBER(38,0),
+    STATUS         VARCHAR,
+    FEED_DATE      DATE,
+    SRC_FILE_NAME  VARCHAR
+);
