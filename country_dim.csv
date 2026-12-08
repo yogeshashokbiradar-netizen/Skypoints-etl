@@ -1,0 +1,11 @@
+alias,country_code,country_name,table_name
+USA,US,United States,MEMBERS_US
+US,US,United States,MEMBERS_US
+IND,IN,India,MEMBERS_IN
+IN,IN,India,MEMBERS_IN
+PHIL,PH,Philippines,MEMBERS_PH
+PH,PH,Philippines,MEMBERS_PH
+PHL,PH,Philippines,MEMBERS_PH
+CAN,CA,Canada,MEMBERS_CA
+AU,AU,Australia,MEMBERS_AU
+AUS,AU,Australia,MEMBERS_AU
